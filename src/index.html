@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DB Clone</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.png" alt="" width="28" height="28" />
+      <span>DB Clone</span>
+      <span class="muted" id="version"></span>
+    </div>
+    <div class="actions">
+      <button class="ghost" id="btn-check-update">ตรวจหาอัปเดต</button>
+    </div>
+  </header>
+
+  <section class="update-banner" id="update-banner" hidden>
+    <div>
+      <strong id="update-title"></strong>
+      <div class="muted small" id="update-notes"></div>
+      <div class="bar" id="update-bar" hidden><div></div></div>
+    </div>
+    <div class="update-actions">
+      <button class="ghost" id="btn-update-later">ภายหลัง</button>
+      <button class="primary" id="btn-update-install">ติดตั้งและเปิดใหม่</button>
+    </div>
+  </section>
+
+  <main>
+    <div class="toolbar">
+      <h1>ฐานข้อมูลในเครื่อง</h1>
+      <div class="actions">
+        <button class="ghost" id="btn-manual">+ เชื่อมต่อเอง</button>
+        <button class="primary" id="btn-scan">สแกนใหม่</button>
+      </div>
+    </div>
+
+    <div id="installs" class="installs"></div>
+    <div id="servers"></div>
+  </main>
+
+  <!-- manual connection -->
+  <dialog id="dlg-manual">
+    <form method="dialog" id="form-manual">
+      <h2>เชื่อมต่อเซิร์ฟเวอร์</h2>
+      <div class="grid2">
+        <label>Host<input name="host" value="127.0.0.1" required /></label>
+        <label>Port<input name="port" type="number" value="3306" required /></label>
+        <label>User<input name="user" value="root" required /></label>
+        <label>Password<input name="password" type="password" /></label>
+      </div>
+      <p class="error" id="manual-error" hidden></p>
+      <footer>
+        <button type="button" class="ghost" data-close>ยกเลิก</button>
+        <button type="submit" class="primary">เชื่อมต่อ</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- clone -->
+  <dialog id="dlg-clone">
+    <form method="dialog" id="form-clone">
+      <h2>โคลน <span id="clone-db"></span></h2>
+      <p class="muted small" id="clone-source"></p>
+
+      <div class="segmented" id="clone-mode">
+        <label><input type="radio" name="mode" value="same" checked /><span>เซิร์ฟเวอร์เดียวกัน</span></label>
+        <label><input type="radio" name="mode" value="server" /><span>เซิร์ฟเวอร์อื่น</span></label>
+        <label><input type="radio" name="mode" value="file" /><span>ไฟล์ .sql</span></label>
+      </div>
+
+      <div data-mode="server" hidden>
+        <label>ใช้เซิร์ฟเวอร์ที่สแกนเจอ
+          <select id="clone-pick-server"></select>
+        </label>
+        <div class="grid2">
+          <label>Host<input name="host" value="127.0.0.1" /></label>
+          <label>Port<input name="port" type="number" value="3306" /></label>
+          <label>User<input name="user" value="root" /></label>
+          <label>Password<input name="password" type="password" /></label>
+        </div>
+      </div>
+
+      <div data-mode="same server">
+        <label>ชื่อฐานข้อมูลใหม่<input name="newName" required /></label>
+        <label class="check"><input type="checkbox" name="overwrite" /> เขียนทับถ้ามีชื่อนี้อยู่แล้ว</label>
+      </div>
+
+      <div data-mode="file" hidden>
+        <label>บันทึกเป็นไฟล์
+          <div class="row">
+            <input name="path" placeholder="เลือกตำแหน่งไฟล์…" />
+            <button type="button" class="ghost" id="btn-browse">เลือก…</button>
+          </div>
+        </label>
+        <p class="muted small">นำเข้าได้ด้วย phpMyAdmin (Import) หรือ <code>mysql ชื่อฐาน &lt; ไฟล์.sql</code></p>
+      </div>
+
+      <div class="progress" id="clone-progress" hidden>
+        <div class="bar"><div></div></div>
+        <div class="small" id="clone-status"></div>
+      </div>
+
+      <div id="clone-result" hidden></div>
+      <p class="error" id="clone-error" hidden></p>
+
+      <footer>
+        <button type="button" class="ghost" id="btn-clone-cancel">ยกเลิก</button>
+        <button type="submit" class="primary" id="btn-clone-start">เริ่มโคลน</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <script src="main.js"></script>
+</body>
+</html>

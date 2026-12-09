@@ -1,0 +1,40 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DBClone",
+  "version": "../package.json",
+  "identifier": "com.zen20.dbclone",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "DB Clone",
+        "width": 1100,
+        "height": 740,
+        "minWidth": 860,
+        "minHeight": 560
+      }
+    ],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "category": "DeveloperTool",
+    "shortDescription": "Scan and clone local MySQL / MariaDB databases",
+    "createUpdaterArtifacts": true,
+    "macOS": { "signingIdentity": "-", "minimumSystemVersion": "11.0" },
+    "windows": { "nsis": { "installMode": "currentUser", "languages": ["Thai", "English"] } }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDA5NUUzNDE1MTBGQzBDODcKUldTSERQd1FGVFJlQ1Zrckk4Z2V6ejZzc1dVaGxuSWw3cFNVY3JLVk42VHd3V2hZc3BXd2s2MGYK",
+      "endpoints": ["https://github.com/AImunich20/dbclone-releases/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}
