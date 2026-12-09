@@ -1,6 +1,6 @@
 # Every push to main = a new patch release for macOS (Apple silicon + Intel) and Windows, which installed
 # apps pick up automatically (they read latest.json from the newest release, like Petal's appcast.xml).
-#   test    → Rust unit tests
+#   test    → Rust unit tests (runs alongside the builds; publish waits for it)
 #   version → next version (latest release + 1 patch, or package.json if bumped by hand)
 #   build   → signed app per platform (parallel)
 #   publish → one GitHub release in AImunich20/dbclone-releases with latest.json for every platform,
@@ -39,7 +39,6 @@ jobs:
         run: cargo test --lib
 
   version:
-    needs: test
     if: ${{ !contains(github.event.head_commit.message, '[skip release]') && !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: ubuntu-latest
     outputs:
@@ -119,9 +118,10 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [version, build]
-    # Publish whatever platforms built; the Mac (Apple silicon) build is required, see scripts/publish.js.
-    if: ${{ always() && needs.version.result == 'success' }}
+    needs: [test, version, build]
+    # Publish whatever platforms built, but only if the tests passed; the Mac (Apple silicon) build is
+    # required, see scripts/publish.js.
+    if: ${{ always() && needs.version.result == 'success' && needs.test.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
