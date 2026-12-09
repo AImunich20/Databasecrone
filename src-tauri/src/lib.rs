@@ -1,4 +1,5 @@
 pub mod clone;
+pub mod restore;
 pub mod scan;
 
 use clone::{CloneRequest, CloneSummary, Cloner, Progress};
@@ -6,6 +7,7 @@ use scan::{ConnInfo, ScanResult, ServerInfo};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_updater::{Update, UpdaterExt};
@@ -47,24 +49,76 @@ async fn pick_sql_file(app: AppHandle, suggested: String) -> Option<String> {
 
 #[tauri::command]
 async fn start_clone(app: AppHandle, state: State<'_, AppState>, request: CloneRequest) -> Result<CloneSummary, String> {
-    if state.busy.swap(true, Ordering::SeqCst) {
-        return Err("กำลังโคลนอยู่ รอให้เสร็จก่อน".into());
-    }
-    state.cancel.store(false, Ordering::SeqCst);
-    let cancel = state.cancel.clone();
-    let busy = state.busy.clone();
-    let result = blocking(move || {
-        let mut cloner = Cloner {
-            cancel: &cancel,
+    job(&state, move |cancel| {
+        Cloner {
+            cancel,
             on_progress: |p: Progress| {
                 let _ = app.emit("clone-progress", p);
             },
-        };
-        cloner.run(request)
+        }
+        .run(request)
     })
-    .await;
-    busy.store(false, Ordering::SeqCst);
+    .await
+}
+
+/// Runs a long job on a worker thread; one job at a time.
+async fn job<T: Send + 'static>(
+    state: &AppState,
+    f: impl FnOnce(&AtomicBool) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    if state.busy.swap(true, Ordering::SeqCst) {
+        return Err("มีงานอื่นทำอยู่ รอให้เสร็จก่อน".into());
+    }
+    state.cancel.store(false, Ordering::SeqCst);
+    let cancel = state.cancel.clone();
+    let result = blocking(move || f(&cancel)).await;
+    state.busy.store(false, Ordering::SeqCst);
     result?
+}
+
+#[tauri::command]
+async fn pick_open_sql_file(app: AppHandle) -> Option<String> {
+    app.dialog()
+        .file()
+        .add_filter("SQL", &["sql"])
+        .blocking_pick_file()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+#[tauri::command]
+async fn export_bundle(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    source: ConnInfo,
+    databases: Vec<String>,
+    path: String,
+) -> Result<CloneSummary, String> {
+    job(&state, move |cancel| {
+        clone::export_bundle(&source, &databases, &path, cancel, |p| {
+            let _ = app.emit("clone-progress", p);
+        })
+    })
+    .await
+}
+
+#[tauri::command]
+async fn inspect_sql_file(path: String) -> Result<restore::SqlFileInfo, String> {
+    blocking(move || restore::inspect(&path)).await?
+}
+
+#[tauri::command]
+async fn start_import(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: restore::ImportRequest,
+) -> Result<restore::ImportSummary, String> {
+    job(&state, move |cancel| {
+        restore::import(request, cancel, |p| {
+            let _ = app.emit("import-progress", p);
+        })
+    })
+    .await
 }
 
 #[tauri::command]
@@ -143,6 +197,10 @@ pub fn run() {
             pick_sql_file,
             start_clone,
             cancel_clone,
+            pick_open_sql_file,
+            export_bundle,
+            inspect_sql_file,
+            start_import,
             check_update,
             install_update,
             app_version,

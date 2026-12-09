@@ -535,6 +535,81 @@ impl<'a, F: FnMut(Progress)> Cloner<'a, F> {
     }
 }
 
+/// Writes several databases into one .sql file for moving to another
+/// machine. Each part starts with CREATE DATABASE + USE, so the import puts
+/// every database back under its own name.
+pub fn export_bundle(
+    source: &ConnInfo,
+    databases: &[String],
+    path: &str,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(Progress),
+) -> Result<CloneSummary, String> {
+    let started = std::time::Instant::now();
+    if databases.is_empty() {
+        return Err("ยังไม่ได้เลือกฐานข้อมูล".into());
+    }
+    let mut src = connect(source, None).map_err(|e| format!("เชื่อมต่อต้นทางไม่ได้: {e}"))?;
+    let version: String = src.query_first("SELECT VERSION()").ok().flatten().unwrap_or_default();
+    let mut out = BufWriter::new(File::create(path).map_err(|e| format!("สร้างไฟล์ไม่ได้: {e}"))?);
+    let mut total = CloneSummary { tables: 0, views: 0, triggers: 0, routines: 0, rows: 0, warnings: vec![], seconds: 0.0 };
+
+    let result = (|| -> Result<(), String> {
+        writeln!(out, "-- DB Clone bundle\n-- Databases: {}\n-- Server: {version}", databases.join(", "))
+            .map_err(|e| e.to_string())?;
+        let part = std::env::temp_dir().join(format!("dbclone-part-{}.sql", std::process::id()));
+        let part_str = part.to_string_lossy().to_string();
+        for (n, db) in databases.iter().enumerate() {
+            let (cs, col): (String, String) = src
+                .exec_first(
+                    "SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = ?",
+                    (db,),
+                )
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("ไม่พบฐานข้อมูล {db}"))?;
+            let label = format!("[{}/{}] {db}", n + 1, databases.len());
+            let s = Cloner {
+                cancel,
+                on_progress: |mut p: Progress| {
+                    p.object = Some(format!("{label} › {}", p.object.unwrap_or_default()));
+                    if p.phase != "done" {
+                        on_progress(p);
+                    }
+                },
+            }
+            .run(CloneRequest {
+                source: source.clone(),
+                database: db.clone(),
+                target: Target::File { path: part_str.clone() },
+            })?;
+            writeln!(
+                out,
+                "\n-- ============================================================\n\
+                 CREATE DATABASE IF NOT EXISTS {q} CHARACTER SET {cs} COLLATE {col};\nUSE {q};",
+                q = quote_ident(db)
+            )
+            .map_err(|e| e.to_string())?;
+            let mut f = File::open(&part).map_err(|e| e.to_string())?;
+            std::io::copy(&mut f, &mut out).map_err(|e| e.to_string())?;
+            let _ = std::fs::remove_file(&part);
+            total.tables += s.tables;
+            total.views += s.views;
+            total.triggers += s.triggers;
+            total.routines += s.routines;
+            total.rows += s.rows;
+            total.warnings.extend(s.warnings.into_iter().map(|w| format!("{db}: {w}")));
+        }
+        out.flush().map_err(|e| e.to_string())
+    })();
+    if let Err(e) = result {
+        drop(out);
+        let _ = std::fs::remove_file(path);
+        return Err(e);
+    }
+    total.seconds = started.elapsed().as_secs_f64();
+    Ok(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

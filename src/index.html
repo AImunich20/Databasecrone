@@ -35,10 +35,15 @@
       <h1>ฐานข้อมูลในเครื่อง</h1>
       <div class="actions">
         <button class="ghost" id="btn-manual">+ เชื่อมต่อเอง</button>
+        <button class="ghost" id="btn-import">นำเข้าไฟล์ .sql</button>
         <button class="primary" id="btn-scan">สแกนใหม่</button>
       </div>
     </div>
 
+    <div class="move-hint">
+      <strong>ย้ายไปเครื่องใหม่:</strong> กด <em>ส่งออกเพื่อย้ายเครื่อง</em> ที่เซิร์ฟเวอร์ด้านล่าง
+      แล้วนำไฟล์ไปเปิดด้วย DB Clone บนเครื่องใหม่ (กด <em>นำเข้าไฟล์ .sql</em> หรือลากไฟล์มาวางในหน้าต่างนี้)
+    </div>
     <div id="installs" class="installs"></div>
     <div id="servers"></div>
   </main>
@@ -114,6 +119,60 @@
       </footer>
     </form>
   </dialog>
+
+  <!-- export several databases into one file (for moving machines) -->
+  <dialog id="dlg-export">
+    <form method="dialog" id="form-export">
+      <h2>ส่งออกเพื่อย้ายเครื่อง</h2>
+      <p class="muted small" id="export-source"></p>
+      <label class="check"><input type="checkbox" id="export-all" checked /> เลือกทั้งหมด</label>
+      <div class="checklist" id="export-list"></div>
+      <p class="muted small">ได้ไฟล์ .sql ไฟล์เดียว ที่เครื่องใหม่จะได้ฐานข้อมูลทุกตัวกลับมาด้วยชื่อเดิม</p>
+      <div class="progress" id="export-progress" hidden>
+        <div class="bar indeterminate"><div></div></div>
+        <div class="small" id="export-status"></div>
+      </div>
+      <div id="export-result" hidden></div>
+      <p class="error" id="export-error" hidden></p>
+      <footer>
+        <button type="button" class="ghost" id="btn-export-cancel">ยกเลิก</button>
+        <button type="submit" class="primary" id="btn-export-start">เลือกที่บันทึกและส่งออก</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- import a .sql file -->
+  <dialog id="dlg-import">
+    <form method="dialog" id="form-import">
+      <h2>นำเข้าไฟล์ .sql</h2>
+      <label>ไฟล์
+        <div class="row">
+          <input name="path" readonly placeholder="เลือกไฟล์ที่ส่งออกมาจากเครื่องเดิม…" />
+          <button type="button" class="ghost" id="btn-import-browse">เลือก…</button>
+        </div>
+      </label>
+      <div class="file-info small" id="import-info" hidden></div>
+      <label>นำเข้าไปที่เซิร์ฟเวอร์
+        <select name="server" id="import-server"></select>
+      </label>
+      <div id="import-name-box">
+        <label>ชื่อฐานข้อมูล<input name="database" /></label>
+      </div>
+      <label class="check"><input type="checkbox" name="overwrite" /> เขียนทับถ้ามีชื่อนี้อยู่แล้ว</label>
+      <div class="progress" id="import-progress" hidden>
+        <div class="bar"><div></div></div>
+        <div class="small" id="import-status"></div>
+      </div>
+      <div id="import-result" hidden></div>
+      <p class="error" id="import-error" hidden></p>
+      <footer>
+        <button type="button" class="ghost" id="btn-import-cancel">ยกเลิก</button>
+        <button type="submit" class="primary" id="btn-import-start">นำเข้า</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="drop-overlay" id="drop-overlay" hidden><div>วางไฟล์ .sql เพื่อนำเข้า</div></div>
 
   <script src="main.js"></script>
 </body>

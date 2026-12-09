@@ -68,7 +68,10 @@ function renderServer(s, idx) {
         ${kind ? `<span class="badge">${kind} ${esc(s.version.split("-")[0])}</span>` : ""}
         <div class="muted small">${esc(serverLabel(s))} · ผู้ใช้ ${esc(s.conn.user)}</div>
       </div>
-      <button class="ghost small" data-refresh="${idx}">รีเฟรช</button>
+      <div class="actions">
+        ${s.status === "ok" && s.databases.length ? `<button class="ghost small" data-export="${idx}">ส่งออกเพื่อย้ายเครื่อง</button>` : ""}
+        <button class="ghost small" data-refresh="${idx}">รีเฟรช</button>
+      </div>
     </div>`;
 
   if (s.status !== "ok") {
@@ -118,6 +121,8 @@ $("#servers").addEventListener("click", (e) => {
     const i = +t.dataset.refresh;
     t.disabled = true;
     reconnect(i, servers[i].conn).catch(alert);
+  } else if (t.dataset.export !== undefined) {
+    openExport(servers[+t.dataset.export]);
   } else if (t.dataset.clone !== undefined) {
     openClone(servers[+t.dataset.clone], t.dataset.db);
   }
@@ -286,6 +291,220 @@ listen("clone-progress", ({ payload: p }) => {
     $("#clone-status").textContent = `ตาราง ${p.done + 1}/${p.total}: ${p.object} · คัดลอกแล้ว ${fmtNum(p.rows)} แถว`;
   } else if (p.phase !== "done") {
     $("#clone-status").textContent = `กำลังสร้าง ${PHASE[p.phase] || p.phase}: ${p.object ?? ""}`;
+  }
+});
+
+// ======================= export for moving =======================
+
+const dlgExport = $("#dlg-export");
+const formExport = $("#form-export");
+let exportServer = null;
+/** Which dialog is running a job, so Esc can't hide it. */
+let busyDialog = null;
+
+function openExport(server) {
+  exportServer = server;
+  $("#export-source").textContent = `จาก ${server.source || "MySQL"} · ${serverLabel(server)}`;
+  $("#export-list").innerHTML = server.databases
+    .map(
+      (d) => `<label><span><input type="checkbox" value="${esc(d.name)}" checked /> ${esc(d.name)}</span>
+        <span class="muted">${fmtNum(d.tables)} ตาราง · ${fmtSize(d.size_bytes)}</span></label>`,
+    )
+    .join("");
+  $("#export-all").checked = true;
+  for (const id of ["export-progress", "export-result", "export-error"]) $(`#${id}`).hidden = true;
+  setExportUi("form");
+  dlgExport.showModal();
+}
+
+function setExportUi(state) {
+  formExport.querySelectorAll("input").forEach((el) => (el.disabled = state !== "form"));
+  $("#btn-export-start").hidden = state !== "form";
+  $("#btn-export-cancel").textContent = state === "running" ? "หยุด" : state === "done" ? "ปิด" : "ยกเลิก";
+  $("#export-progress").hidden = state !== "running";
+}
+
+$("#export-all").addEventListener("change", (e) => {
+  $("#export-list").querySelectorAll("input").forEach((c) => (c.checked = e.target.checked));
+});
+$("#btn-export-cancel").addEventListener("click", () => {
+  if (busyDialog === dlgExport) invoke("cancel_clone");
+  else dlgExport.close();
+});
+
+formExport.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const databases = [...$("#export-list").querySelectorAll("input:checked")].map((c) => c.value);
+  if (!databases.length) {
+    $("#export-error").textContent = "ยังไม่ได้เลือกฐานข้อมูล";
+    $("#export-error").hidden = false;
+    return;
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const suggested = databases.length === 1 ? databases[0] : `dbclone-${today}`;
+  const path = await invoke("pick_sql_file", { suggested });
+  if (!path) return;
+
+  $("#export-error").hidden = true;
+  $("#export-status").textContent = "กำลังเริ่ม…";
+  setExportUi("running");
+  busyDialog = dlgExport;
+  try {
+    const s = await invoke("export_bundle", { source: exportServer.conn, databases, path });
+    $("#export-result").innerHTML = `<div class="result">
+      <strong>ส่งออกเสร็จใน ${s.seconds.toFixed(1)} วินาที</strong>
+      <div class="small">${databases.length} ฐานข้อมูล · ${s.tables} ตาราง · ${fmtNum(s.rows)} แถว</div>
+      <div class="small muted">ไฟล์: ${esc(path)}</div>
+      <div class="small">นำไฟล์นี้ไปที่เครื่องใหม่ แล้วเปิด DB Clone → <strong>นำเข้าไฟล์ .sql</strong></div>
+      ${s.warnings.length ? `<ul>${s.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    </div>`;
+    $("#export-result").hidden = false;
+    setExportUi("done");
+  } catch (err) {
+    $("#export-error").textContent = String(err);
+    $("#export-error").hidden = false;
+    setExportUi("form");
+  } finally {
+    busyDialog = null;
+  }
+});
+
+// ======================= import =======================
+
+const dlgImport = $("#dlg-import");
+const formImport = $("#form-import");
+let importInfo = null;
+
+function okServers() {
+  return servers.filter((s) => s.status === "ok");
+}
+
+function setImportUi(state) {
+  formImport.querySelectorAll("input, select, #btn-import-browse").forEach((el) => (el.disabled = state !== "form"));
+  formImport.path.disabled = false;
+  formImport.path.readOnly = true;
+  $("#btn-import-start").hidden = state !== "form";
+  $("#btn-import-cancel").textContent = state === "running" ? "หยุด" : state === "done" ? "ปิด" : "ยกเลิก";
+  $("#import-progress").hidden = state === "form";
+}
+
+async function loadImportFile(path) {
+  formImport.path.value = path;
+  $("#import-info").hidden = false;
+  $("#import-info").innerHTML = `<span class="spinner"></span>กำลังอ่านไฟล์…`;
+  $("#import-error").hidden = true;
+  try {
+    importInfo = await invoke("inspect_sql_file", { path });
+  } catch (e) {
+    importInfo = null;
+    $("#import-info").hidden = true;
+    $("#import-error").textContent = String(e);
+    $("#import-error").hidden = false;
+    return;
+  }
+  const multi = importInfo.databases.length > 0;
+  $("#import-name-box").hidden = multi;
+  $("#import-info").innerHTML = multi
+    ? `ไฟล์ ${fmtSize(importInfo.size_bytes)} มี <strong>${importInfo.databases.length} ฐานข้อมูล</strong> ที่จะสร้างด้วยชื่อเดิม:<br/>
+       ${importInfo.databases.map((d) => `<code>${esc(d)}</code>`).join(", ")}`
+    : `ไฟล์ ${fmtSize(importInfo.size_bytes)} มี 1 ฐานข้อมูล ตั้งชื่อปลายทางด้านล่าง`;
+  if (!multi) {
+    const base = path.split(/[\\/]/).pop().replace(/\.sql$/i, "");
+    formImport.database.value = importInfo.name_hint || base.replace(/[^\w$]/g, "_");
+  }
+}
+
+function openImport(path) {
+  if (busyDialog) return;
+  formImport.reset();
+  importInfo = null;
+  for (const id of ["import-info", "import-result", "import-error"]) $(`#${id}`).hidden = true;
+  $("#import-name-box").hidden = false;
+  const list = okServers();
+  $("#import-server").innerHTML = list.length
+    ? list.map((s, i) => `<option value="${i}">${esc(s.source || "MySQL")} · ${esc(serverLabel(s))}</option>`).join("")
+    : `<option value="">ไม่พบเซิร์ฟเวอร์ที่เชื่อมต่อได้ — เปิด XAMPP แล้วสแกนใหม่</option>`;
+  setImportUi("form");
+  if (!dlgImport.open) dlgImport.showModal();
+  if (path) loadImportFile(path);
+}
+
+$("#btn-import").addEventListener("click", () => openImport());
+$("#btn-import-browse").addEventListener("click", async () => {
+  const p = await invoke("pick_open_sql_file");
+  if (p) loadImportFile(p);
+});
+$("#btn-import-cancel").addEventListener("click", () => {
+  if (busyDialog === dlgImport) invoke("cancel_clone");
+  else dlgImport.close();
+});
+
+formImport.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const showErr = (msg) => {
+    $("#import-error").textContent = msg;
+    $("#import-error").hidden = false;
+  };
+  if (!importInfo) return showErr("กรุณาเลือกไฟล์ .sql");
+  const server = okServers()[+formImport.server.value];
+  if (!server) return showErr("ยังไม่มีเซิร์ฟเวอร์ปลายทาง — เปิด MySQL ใน XAMPP แล้วกดสแกนใหม่ หรือกด + เชื่อมต่อเอง");
+  const multi = importInfo.databases.length > 0;
+  const database = multi ? null : formImport.database.value.trim();
+  if (!multi && !database) return showErr("กรุณาตั้งชื่อฐานข้อมูล");
+
+  $("#import-error").hidden = true;
+  $("#import-status").textContent = "กำลังเริ่ม…";
+  $("#import-progress .bar > div").style.width = "0%";
+  setImportUi("running");
+  busyDialog = dlgImport;
+  try {
+    const s = await invoke("start_import", {
+      request: { path: importInfo.path, conn: server.conn, database, overwrite: formImport.overwrite.checked },
+    });
+    $("#import-progress .bar > div").style.width = "100%";
+    $("#import-status").textContent = "";
+    $("#import-result").innerHTML = `<div class="result">
+      <strong>นำเข้าเสร็จใน ${s.seconds.toFixed(1)} วินาที</strong>
+      <div class="small">${s.databases.map((d) => `<code>${esc(d)}</code>`).join(", ")} · ${fmtNum(s.statements)} คำสั่ง</div>
+      <div class="small muted">ที่ ${esc(server.source || "MySQL")} · ${esc(serverLabel(server))}</div>
+      ${s.warnings.length ? `<ul>${s.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
+    </div>`;
+    $("#import-result").hidden = false;
+    setImportUi("done");
+    const i = servers.indexOf(server);
+    if (i >= 0) reconnect(i, server.conn).catch(() => {});
+  } catch (err) {
+    showErr(String(err));
+    setImportUi("form");
+  } finally {
+    busyDialog = null;
+  }
+});
+
+listen("import-progress", ({ payload: p }) => {
+  const pct = p.bytes_total ? Math.min(100, Math.round((p.bytes_done / p.bytes_total) * 100)) : 0;
+  $("#import-progress .bar > div").style.width = `${pct}%`;
+  $("#import-status").textContent =
+    `${pct}% · ${fmtSize(p.bytes_done)} / ${fmtSize(p.bytes_total)}` + (p.database ? ` · ฐานข้อมูล ${p.database}` : "");
+});
+
+for (const d of [dlgExport, dlgImport]) {
+  d.addEventListener("cancel", (e) => {
+    if (busyDialog === d) e.preventDefault();
+  });
+}
+
+// Drop a .sql file anywhere on the window to import it.
+const overlay = $("#drop-overlay");
+listen("tauri://drag-enter", () => (overlay.hidden = !!busyDialog || cloning));
+listen("tauri://drag-leave", () => (overlay.hidden = true));
+listen("tauri://drag-drop", ({ payload }) => {
+  overlay.hidden = true;
+  const file = (payload.paths || []).find((p) => /\.sql$/i.test(p));
+  if (file && !busyDialog && !cloning) {
+    if (dlgClone.open) dlgClone.close();
+    if (dlgExport.open) dlgExport.close();
+    openImport(file);
   }
 });
 
